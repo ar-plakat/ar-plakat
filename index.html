@@ -7,6 +7,8 @@
 
   <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <!-- Alle Inhalte (Modell, Hotspots, Texte) stehen in config.js. Das ist die Datei, die die Gruppen ändern. -->
+  <script src="./config.js"></script>
 
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none;
@@ -64,6 +66,26 @@
       background: rgba(0,0,0,.75); color: #fff; font-size: 1rem; cursor: pointer;
     }
     #editor button.sel { background: #ff6a00; }
+
+    /* Bearbeiten-Bereich (nur mit ?preview) */
+    #edit {
+      display: none; position: fixed; left: 12px; top: 70px; z-index: 15;
+      width: min(360px, calc(100vw - 24px)); max-height: calc(100% - 90px); overflow: auto;
+      background: rgba(0,0,0,.8); color: #fff; padding: .7rem; border-radius: 12px; font-size: .9rem;
+    }
+    #edit label { display: block; margin: .35rem 0 .15rem; opacity: .85; }
+    #edit input, #edit textarea {
+      width: 100%; box-sizing: border-box; border: 0; border-radius: 6px; padding: .45rem;
+      font: inherit; color: #111; -webkit-user-select: text; user-select: text;
+    }
+    #edit textarea { min-height: 7rem; resize: vertical; }
+    #edit .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: .55rem; }
+    #edit button {
+      border: 0; border-radius: 8px; padding: .5rem .75rem; background: #4a4a4a; color: #fff;
+      font-size: .9rem; cursor: pointer;
+    }
+    #edit button.main { background: #ff6a00; }
+    #editStatus { margin-top: .5rem; font: .75rem monospace; opacity: .85; word-break: break-word; }
 
     /* Querformat: Infofenster links an der Seite, kleinere Hinweise */
     @media (orientation: landscape) {
@@ -128,6 +150,16 @@
 
   <div id="editor" class="ui"></div>
 
+  <div id="edit" class="ui">
+    <strong>Ausgewählter Punkt (orange)</strong>
+    <label for="editTitle">Überschrift</label>
+    <input id="editTitle" type="text" maxlength="80">
+    <label for="editText">Text</label>
+    <textarea id="editText" maxlength="600"></textarea>
+    <div class="row" id="editButtons"></div>
+    <div id="editStatus"></div>
+  </div>
+
   <div id="info" class="ui">
     <button id="infoClose" type="button" aria-label="Schließen">×</button>
     <h3 id="infoTitle"></h3>
@@ -138,23 +170,8 @@
 
   <script>
     // =====================================================
-    // EINSTELLUNGEN (hier darfst du ändern)
+    // EINSTELLUNGEN der Technik (Modell, Hotspots und Texte stehen in config.js)
     // =====================================================
-
-    // Dateiname des 3D-Modells (.obj oder .glb). Muss GENAU so heißen wie die Datei im Ordner models/.
-    const MODEL_FILE = './models/camera.obj';
-
-    // Größe des Modells in Marker-Breiten (1 = so breit wie die Marke)
-    const MODEL_SIZE = 0.5;
-
-    // Abstand des Modells vor der Marke. Kleiner = ruhiger bei Handybewegungen (0 = direkt auf der Marke).
-    const MODEL_Z = 0.1;
-
-    // Grunddrehung in Grad "x y z". Steht die Kamera falsch herum, z. B. "0 180 0" oder "90 0 0" probieren.
-    const START_ROT = "0 0 0";
-
-    // Seitenverhältnis der Marke (Höhe / Breite), nur für die blaue Kontrollfläche
-    const MARKER_ASPECT = 0.727;
 
     // Zoom-Grenzen (1 = Normalgröße)
     const ZOOM_MIN = 0.3, ZOOM_MAX = 4;
@@ -166,32 +183,16 @@
     // Nach dem Drehen des Handys die Seite neu laden? Nur als Notlösung, falls das Bild danach verzerrt ist.
     const RELOAD_ON_ROTATE = false;
 
-    // Hotspots: position = "x y z" relativ zur Modellmitte (in Marker-Breiten), size = Radius (optional).
-    // Die Werte misst du mit ?debug am Ende der Adresse (siehe Anleitung), nicht von Hand.
-    const HOTSPOTS = [
-      {
-        position: "0 0.03 0.15",
-        size: 0.04,
-        title: "Objektiv",
-        text: "Das Objektiv bündelt das Licht und erzeugt das Bild auf dem Sensor. Die Brennweite bestimmt den Bildausschnitt, die Blende die Lichtmenge und die Schärfentiefe."
-      },
-      {
-        position: "0.12 0.1 0",
-        size: 0.04,
-        title: "Sucher",
-        text: "Im Sucher siehst du das Motiv vor der Aufnahme und kannst den Bildausschnitt festlegen. Meist werden hier auch Blende, Belichtungszeit und ISO eingeblendet."
-      },
-      {
-        position: "-0.12 0.1 0",
-        size: 0.04,
-        title: "Auslöser",
-        text: "Ein halber Druck stellt meist scharf und misst das Licht. Beim vollen Druck öffnet sich der Verschluss, wie lange, bestimmt die Belichtungszeit."
-      }
-    ];
-
     // =====================================================
     // AB HIER: Technik. Für den Anfang nichts ändern.
     // =====================================================
+
+    if (typeof MODEL_FILE === 'undefined' || typeof HOTSPOTS === 'undefined') {
+      document.body.insertAdjacentHTML('beforeend',
+        '<div style="position:fixed;top:12px;left:12px;right:12px;z-index:1000;background:#ff0;color:#000;padding:.6rem;font:14px monospace;border-radius:8px">' +
+        'FEHLER: config.js fehlt oder enthält einen Fehler (Datei liegt neben index.html? Anführungszeichen und Kommas prüfen).</div>');
+      throw new Error('config.js fehlt oder fehlerhaft');
+    }
 
     const THREE = AFRAME.THREE;
     const QS = new URLSearchParams(location.search);
@@ -315,16 +316,17 @@
       showMsg('Modell geladen: ' + parts + ' Teile, ' + Math.round(tris) + ' Dreiecke, Originalgröße ' +
         size.x.toFixed(1) + ' x ' + size.y.toFixed(1) + ' x ' + size.z.toFixed(1) +
         (tris > 100000 ? '\nAchtung: sehr viele Dreiecke, das kann das Tracking verschlechtern.' : ''));
-      if (!DEBUG) setTimeout(hideMsg, 6000);
-      else printCode();
+      if (!DEBUG || PREVIEW) setTimeout(hideMsg, 5000);
+      if (DEBUG) printCode();
     });
 
     // Hotspots erzeugen (gelbe, pulsierende Kugeln, immer sichtbar)
     const hotspotEls = [];
-    HOTSPOTS.forEach((h) => {
+    function createHotspot(h) {
       const p = h.position.split(' ').map(Number);
       const el = document.createElement('a-sphere');
       el.sizeVal = h.size || HOTSPOT_SIZE;
+      h.size = el.sizeVal;
       el.setAttribute('radius', el.sizeVal);
       el.setAttribute('material', 'color: #ffd400; shader: flat; depthTest: false; transparent: true; opacity: 0.95');
       el.setAttribute('position', { x: p[0], y: p[1], z: p[2] });
@@ -337,7 +339,9 @@
       el.hotspot = h;
       startrot.appendChild(el);
       hotspotEls.push(el);
-    });
+      return el;
+    }
+    HOTSPOTS.forEach(createHotspot);
 
     // Marke gefunden / verloren
     target.addEventListener('targetFound', () => {
@@ -363,8 +367,43 @@
     function closeInfo() { info.style.display = 'none'; }
     document.getElementById('infoClose').addEventListener('click', closeInfo);
 
-    // ---------- Hotspot-Editor (nur mit ?debug) ----------
+    // ---------- Hotspot-Editor (nur mit ?debug oder ?preview) ----------
     let selected = 0;
+    const editPanel = document.getElementById('edit');
+    const editTitle = document.getElementById('editTitle');
+    const editText  = document.getElementById('editText');
+    const editStatus = document.getElementById('editStatus');
+    const editButtons = document.getElementById('editButtons');
+
+    // Erzeugt den kompletten Inhalt der Datei config.js aus dem aktuellen Stand
+    function configText() {
+      const q = (v) => JSON.stringify(v);
+      const hs = hotspotEls.map((el) => {
+        const h = el.hotspot;
+        return '  {\n' +
+          '    position: ' + q(h.position) + ',\n' +
+          '    size: ' + el.sizeVal.toFixed(3) + ',\n' +
+          '    title: ' + q(h.title) + ',\n' +
+          '    text: ' + q(h.text) + '\n' +
+          '  }';
+      }).join(',\n');
+      return '// =====================================================\n' +
+        '// config.js: Inhalte dieser Seite (hier darf die Gruppe ändern)\n' +
+        '// =====================================================\n\n' +
+        '// Dateiname des 3D-Modells (.obj oder .glb), muss GENAU so heißen wie die Datei im Ordner models/\n' +
+        'const MODEL_FILE = ' + q(MODEL_FILE) + ';\n\n' +
+        '// Größe des Modells in Marker-Breiten (1 = so breit wie die Marke)\n' +
+        'const MODEL_SIZE = ' + MODEL_SIZE + ';\n\n' +
+        '// Abstand des Modells vor der Marke (kleiner = ruhiger, 0 = direkt auf der Marke)\n' +
+        'const MODEL_Z = ' + MODEL_Z + ';\n\n' +
+        '// Grunddrehung in Grad "x y z", z. B. "0 180 0" oder "90 0 0"\n' +
+        'const START_ROT = ' + q(START_ROT) + ';\n\n' +
+        '// Seitenverhältnis der Marke (Höhe / Breite)\n' +
+        'const MARKER_ASPECT = ' + MARKER_ASPECT + ';\n\n' +
+        '// Hotspots: position = "x y z" relativ zur Modellmitte, size = Radius, title = Überschrift, text = Infotext.\n' +
+        '// Am einfachsten einstellen mit ?preview am Ende der Adresse, dann "config.js speichern".\n' +
+        'const HOTSPOTS = [\n' + hs + '\n];\n';
+    }
 
     function codeText() {
       return hotspotEls.map((el, i) => {
@@ -375,7 +414,14 @@
       }).join('\n\n');
     }
     function printCode() {
-      showMsg('DEBUG: Modell antippen = Punkt ' + (selected + 1) + ' (orange) wandert dorthin.\n\n' + codeText());
+      const el = hotspotEls[selected];
+      if (!el) return;
+      if (PREVIEW) {
+        editStatus.textContent = 'Punkt ' + (selected + 1) + ' · position: "' + el.hotspot.position +
+          '" · size: ' + el.sizeVal.toFixed(3);
+      } else {
+        showMsg('DEBUG: Modell antippen = Punkt ' + (selected + 1) + ' (orange) wandert dorthin.\n\n' + codeText());
+      }
     }
     function selectHotspot(i) {
       selected = i;
@@ -383,6 +429,9 @@
         el.setAttribute('material', 'color', k === i ? '#ff6a00' : '#ffd400'));
       editor.querySelectorAll('button[data-i]').forEach((b) =>
         b.classList.toggle('sel', Number(b.dataset.i) === i));
+      const h = hotspotEls[i].hotspot;
+      editTitle.value = h.title;
+      editText.value = h.text;
       printCode();
     }
     function resizeSelected(f) {
@@ -393,34 +442,73 @@
       printCode();
     }
 
+    function copyText(t, what) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t).then(
+          () => { if (PREVIEW) editStatus.textContent = what + ' kopiert.'; else showMsg('Kopiert!\n\n' + t); },
+          () => showMsg('Kopieren nicht erlaubt, bitte abschreiben:\n\n' + t));
+      } else { showMsg('Bitte abschreiben:\n\n' + t); }
+    }
+    function downloadText(name, t) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([t], { type: 'text/javascript' }));
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+
+    function mkBtn(parent, label, fn, cls) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label;
+      if (cls) b.className = cls;
+      b.addEventListener('click', fn);
+      parent.appendChild(b);
+      return b;
+    }
+    function renderEditor() {
+      editor.replaceChildren();
+      hotspotEls.forEach((_, i) => { mkBtn(editor, String(i + 1), () => selectHotspot(i)).dataset.i = i; });
+      mkBtn(editor, 'Punkt −', () => resizeSelected(0.8));
+      mkBtn(editor, 'Punkt +', () => resizeSelected(1.25));
+      if (!PREVIEW) mkBtn(editor, 'Kopieren', () => copyText(configText(), 'config.js'));
+    }
+    function addHotspot() {
+      createHotspot({ position: '0 0 0.1', size: HOTSPOT_SIZE, title: 'Neuer Punkt', text: 'Hier Text eingeben.' });
+      renderEditor();
+      selectHotspot(hotspotEls.length - 1);
+    }
+    function deleteHotspot() {
+      if (hotspotEls.length <= 1) { editStatus.textContent = 'Der letzte Punkt kann nicht gelöscht werden.'; return; }
+      const el = hotspotEls[selected];
+      el.parentNode.removeChild(el);
+      hotspotEls.splice(selected, 1);
+      renderEditor();
+      selectHotspot(Math.min(selected, hotspotEls.length - 1));
+    }
+
     if (DEBUG) {
-      const mk = (label, fn, i) => {
-        const b = document.createElement('button');
-        b.type = 'button'; b.textContent = label;
-        if (i !== undefined) b.dataset.i = i;
-        b.addEventListener('click', fn);
-        editor.appendChild(b);
-      };
-      hotspotEls.forEach((_, i) => mk(String(i + 1), () => selectHotspot(i), i));
-      mk('Punkt −', () => resizeSelected(0.8));
-      mk('Punkt +', () => resizeSelected(1.25));
-      mk('Kopieren', () => {
-        const t = codeText();
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(t).then(
-            () => showMsg('Kopiert!\n\n' + t),
-            () => showMsg('Kopieren nicht erlaubt, bitte abschreiben:\n\n' + t));
-        } else { showMsg('Bitte abschreiben:\n\n' + t); }
-      });
+      renderEditor();
       setTimeout(() => selectHotspot(0), 0);
     }
 
     if (PREVIEW) {
+      editTitle.addEventListener('input', () => { hotspotEls[selected].hotspot.title = editTitle.value; });
+      editText.addEventListener('input', () => { hotspotEls[selected].hotspot.text = editText.value; });
+      mkBtn(editButtons, 'Info anzeigen', () => openInfo(hotspotEls[selected].hotspot));
+      mkBtn(editButtons, '+ Punkt', addHotspot);
+      mkBtn(editButtons, 'Punkt löschen', deleteHotspot);
+      mkBtn(editButtons, 'config.js speichern', () => {
+        downloadText('config.js', configText());
+        editStatus.textContent = 'config.js heruntergeladen. In dein Repository hochladen (gleicher Name).';
+      }, 'main');
+      mkBtn(editButtons, 'Kopieren', () => copyText(configText(), 'config.js'));
+
       targetVisible = true;
-      hint.textContent = 'VORSCHAU ohne Marke · Maus ziehen: drehen · Mausrad: zoomen · Modell anklicken: Punkt setzen';
+      hint.textContent = 'VORSCHAU ohne Marke · Maus ziehen: drehen · Mausrad: zoomen · Modell anklicken: ausgewählten Punkt dorthin setzen · Punkt anklicken: auswählen';
       hint.style.display = 'block';
       tools.style.display = 'flex';
       editor.style.display = 'flex';
+      editPanel.style.display = 'block';
     }
 
     // ---------- Antippen ----------
@@ -456,8 +544,8 @@
       });
 
       if (DEBUG) {
-        if (best) { selectHotspot(hotspotEls.indexOf(best)); return; }
-        // Modell angetippt: ausgewählten Punkt dorthin setzen
+        // Anderen Punkt angeklickt: auswählen. Den schon ausgewählten Punkt oder das Modell angeklickt: dorthin setzen.
+        if (best && hotspotEls.indexOf(best) !== selected) { selectHotspot(hotspotEls.indexOf(best)); return; }
         const ndc = new THREE.Vector2(
           ((clientX - rect.left) / rect.width) * 2 - 1,
           -((clientY - rect.top) / rect.height) * 2 + 1
@@ -540,7 +628,10 @@
     });
 
     // Mausrad (zum Testen am Computer)
-    window.addEventListener('wheel', (e) => zoomBy(e.deltaY < 0 ? 1.1 : 0.9), { passive: true });
+    window.addEventListener('wheel', (e) => {
+      if (e.target.closest && e.target.closest('.ui')) return;   // über Textfeldern nicht zoomen
+      zoomBy(e.deltaY < 0 ? 1.1 : 0.9);
+    }, { passive: true });
 
     // iPhone: Browser-eigenes Zoomen der Seite verhindern
     document.addEventListener('gesturestart', (e) => e.preventDefault());
